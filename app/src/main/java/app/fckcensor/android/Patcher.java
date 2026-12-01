@@ -125,6 +125,10 @@ final class Patcher {
             copy(s, module);
         }
 
+        // общие разрешения Яндекса не дали бы поставить ЯМ рядом с Банком, Диском и т.п.
+        List<String> stripped = ManifestFix.stripForeignPermissions(input.get(0));
+        if (!stripped.isEmpty()) android.util.Log.i("FkCensor", "убраны разрешения: " + stripped);
+
         progress.log("вшиваю подмену в яндекс музыку…");
         PatchSpec spec = PatchSpec.builder()
                 .apk(input.get(0))

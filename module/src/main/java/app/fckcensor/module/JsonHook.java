@@ -30,6 +30,8 @@ final class JsonHook {
             protected void beforeHookedMethod(MethodHookParam p) {
                 Reader in = (Reader) p.args[0];
                 if (in == null || in instanceof StringReader) return;
+                // JsonTreeReader передаёт заглушку gson, которая при чтении бросает AssertionError
+                if (in.getClass().getName().startsWith("com.google.gson.")) return;
                 String url = ErrorRescue.lastUrl.get();
                 // ответ с ошибкой, превращённый в успех (ErrorRescue): тело — своё, дальше — как обычно
                 String rescued = ErrorRescue.body();
