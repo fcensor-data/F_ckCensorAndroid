@@ -51,6 +51,11 @@ public final class Hook implements IXposedHookLoadPackage {
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lp) {
         if (!YM.equals(lp.packageName)) return;
         Log.i("загружен в " + lp.processName);
+        try {
+            Crash.install(lp.appInfo.dataDir, lp.processName);
+        } catch (Throwable t) {
+            Log.e("отчёт о падении не встал", t);
+        }
         // вход в аккаунт — во всех процессах: логинится :passport, читает главный
         try {
             Accounts.install(lp.appInfo.dataDir);

@@ -55,7 +55,8 @@ public final class MainActivity extends Activity {
 
     private View dot;
     private TextView statusTitle, statusSub, action, pickBtn, log, stat1, stat2, stat3;
-    private LinearLayout logCard;
+    private LinearLayout logCard, crashCard;
+    private TextView crashTitle, crashSub;
     private ScrollView logScroll;
 
     @Override
@@ -130,6 +131,34 @@ public final class MainActivity extends Activity {
         pickBtn.setOnClickListener(v -> pick());
         root.addView(pickBtn, margins(match(), 8, 0));
 
+        // отчёт о падении ЯМ: что сломалось — скопировать и прислать
+        crashCard = new LinearLayout(this);
+        crashCard.setOrientation(LinearLayout.VERTICAL);
+        crashCard.setBackground(rounded(panelC, 12, warnC));
+        crashCard.setPadding(dp(16), dp(12), dp(16), dp(12));
+        crashTitle = text("", 14, semibold, textC);
+        crashSub = text("", 11, regular, mutedC);
+        crashSub.setMaxLines(3);
+        crashSub.setEllipsize(TextUtils.TruncateAt.END);
+        crashCard.addView(crashTitle);
+        crashCard.addView(crashSub, margins(match(), 4, 10));
+        LinearLayout crashBtns = new LinearLayout(this);
+        TextView copy = button("скопировать отчёт", true);
+        copy.setOnClickListener(v -> copyCrash());
+        crashBtns.addView(copy, wrap());
+        TextView hide = button("скрыть", false);
+        hide.setBackground(button(lightActC));
+        hide.setTextColor(textC);
+        hide.setOnClickListener(v -> {
+            CrashReceiver.clear(this);
+            refresh();
+        });
+        LinearLayout.LayoutParams hl = wrap();
+        hl.leftMargin = dp(8);
+        crashBtns.addView(hide, hl);
+        crashCard.addView(crashBtns);
+        root.addView(crashCard, margins(match(), 8, 0));
+
         // цифры
         LinearLayout stats = new LinearLayout(this);
         stat1 = stat(stats, "треков в базе");
@@ -191,6 +220,12 @@ public final class MainActivity extends Activity {
 
     private void refresh() {
         YandexMusic ym = YandexMusic.detect(this);
+        String crash = CrashReceiver.report(this);
+        crashCard.setVisibility(crash == null ? View.GONE : View.VISIBLE);
+        if (crash != null) {
+            crashTitle.setText("яндекс музыка упала · " + android.text.format.DateFormat.format("dd.MM HH:mm", CrashReceiver.at(this)));
+            crashSub.setText(crashSummary(crash));
+        }
         log.setText(journal);
         logCard.setVisibility(journal.length() == 0 ? View.GONE : View.VISIBLE);
         pickBtn.setEnabled(!busy);
@@ -366,6 +401,39 @@ public final class MainActivity extends Activity {
             MainActivity a = current.get();
             if (a != null) a.refresh();
         });
+    }
+
+    static void onCrashReport() {
+        ui.post(() -> {
+            MainActivity a = current.get();
+            if (a != null) a.refresh();
+        });
+    }
+
+    /** Первая строка исключения и первое место в стеке — коротко для карточки */
+    private static String crashSummary(String report) {
+        String[] lines = report.split("\n");
+        StringBuilder sb = new StringBuilder();
+        boolean stack = false;
+        for (String l : lines) {
+            String t = l.trim();
+            if (!stack && (t.contains("Exception") || t.contains("Error"))) {
+                sb.append(t);
+                stack = true;
+            } else if (stack && t.startsWith("at ")) {
+                sb.append('\n').append(t);
+                break;
+            }
+        }
+        return sb.length() > 0 ? sb.toString() : "подробности — в отчёте";
+    }
+
+    private void copyCrash() {
+        String r = CrashReceiver.report(this);
+        if (r == null) return;
+        android.content.ClipboardManager cm = getSystemService(android.content.ClipboardManager.class);
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("f_ckcensor: отчёт о падении", r));
+        android.widget.Toast.makeText(this, "отчёт скопирован — пришлите его разработчику", android.widget.Toast.LENGTH_SHORT).show();
     }
 
     static void append(String line) {
