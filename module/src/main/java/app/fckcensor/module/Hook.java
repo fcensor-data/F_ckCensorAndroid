@@ -68,6 +68,7 @@ public final class Hook implements IXposedHookLoadPackage {
                 Context ctx = (Context) p.thisObject;
                 ReplacementList.start(ctx.getCacheDir(), () -> CacheCleaner.clean(ctx));
                 CacheCleaner.clean(ctx);
+                Metrics.start(ctx);
             }
         });
 
@@ -104,7 +105,10 @@ public final class Hook implements IXposedHookLoadPackage {
                         String url = ReplacementList.urlFor(trackId);
                         if (url == null) return;
                         int n = FileInfoPatcher.patch(body, url);
-                        if (n > 0) Log.i("заменяю трек " + trackId + " -> " + url);
+                        if (n > 0) {
+                            Log.i("заменяю трек " + trackId + " -> " + url);
+                            Metrics.countPlay(trackId);
+                        }
                         else if (DEBUG) Log.i("трек " + trackId + " в списке, но в ответе не нашлась информация о файле: " + body.getClass().getName());
                     } catch (Throwable t) {
                         Log.e("не получилось подменить ответ", t);
