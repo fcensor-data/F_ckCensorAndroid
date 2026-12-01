@@ -356,7 +356,7 @@ public final class MainActivity extends Activity {
             busy = false;
             installing = false;
             if (ok) {
-                append("✓ установлено — откройте яндекс музыку");
+                append("установлено — откройте яндекс музыку");
                 ready = null;
                 MainActivity a = current.get();
                 if (a != null) new Patcher(a.getApplicationContext(), x -> {}).cleanup();
