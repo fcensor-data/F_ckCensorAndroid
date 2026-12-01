@@ -10,3 +10,6 @@ app/libs/
 app/src/main/assets/lspatch/
 app/src/main/assets/module.apk
 app/src/main/assets/public.xml
+# ключ подписи релиза — лежит вне репозитория
+keystore.properties
+*.jks
