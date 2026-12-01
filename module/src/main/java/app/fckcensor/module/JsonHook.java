@@ -30,17 +30,15 @@ final class JsonHook {
             protected void beforeHookedMethod(MethodHookParam p) {
                 Reader in = (Reader) p.args[0];
                 if (in == null || in instanceof StringReader) return;
-                // ошибка get-file-info удалённого трека, превращённая в успех: тело — своё
+                String url = ErrorRescue.lastUrl.get();
+                // ответ с ошибкой, превращённый в успех (ErrorRescue): тело — своё, дальше — как обычно
                 String rescued = ErrorRescue.body();
                 if (rescued != null) {
                     try {
                         in.close();
                     } catch (IOException ignored) {
                     }
-                    p.args[0] = new StringReader(rescued);
-                    if (Hook.DEBUG) Log.i("[debug] тело ответа заменено: " + rescued.length() + " символов "
-                            + android.util.Log.getStackTraceString(new Throwable()));
-                    return;
+                    in = new StringReader(rescued);
                 }
                 StringBuilder sb = new StringBuilder();
                 try {
@@ -59,13 +57,22 @@ final class JsonHook {
                     return;
                 }
                 String body = sb.toString();
-                if (Hook.DEBUG && body.contains("codec")) {
-                    Log.i("[debug] ответ file-info: " + body.substring(0, Math.min(body.length(), 900)));
+                // пустое тело там, где ждут вставки из базы (профиль исполнителя без своих альбомов)
+                if (body.trim().isEmpty()) {
+                    String empty = ErrorRescue.emptyFor(url);
+                    if (empty == null) {
+                        p.args[0] = new StringReader(body);
+                        return;
+                    }
+                    body = empty;
+                }
+                if (Hook.DEBUG && url != null && url.contains("/artists/")) {
+                    Log.i("[debug] тело " + url + " :: " + body.substring(0, Math.min(body.length(), 3000)));
                 }
                 String out = null;
-                if (JsonPatcher.interesting(body)) {
+                if (JsonPatcher.interesting(body) || (url != null && url.contains("/artists/"))) {
                     try {
-                        out = JsonPatcher.patch(body);
+                        out = JsonPatcher.patch(body, url);
                     } catch (Throwable t) {
                         Log.e("ответ не подменён", t);
                     }

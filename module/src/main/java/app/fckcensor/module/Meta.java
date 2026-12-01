@@ -18,6 +18,28 @@ final class Meta {
     final Map<String, JSONObject> albums = new HashMap<>();
     final Map<String, JSONObject> artists = new HashMap<>();
     final Map<String, String> trackAlbums = new HashMap<>();
+    /** Вставки в профили исполнителей: artistId → треки и альбомы { releaseId, index (null — в конец/по дате) } */
+    final Map<String, Insertions> insertions = new HashMap<>();
+
+    static final class Insertion {
+        final String releaseId;
+        final Integer index;
+
+        Insertion(String releaseId, Integer index) {
+            this.releaseId = releaseId;
+            this.index = index;
+        }
+    }
+
+    static final class Insertions {
+        final java.util.List<Insertion> tracks = new java.util.ArrayList<>();
+        final java.util.List<Insertion> albums = new java.util.ArrayList<>();
+    }
+
+    Insertions insertionsOf(String artistId) {
+        Insertions i = insertions.get(artistId);
+        return i == null ? new Insertions() : i;
+    }
 
     static final Meta EMPTY = new Meta();
     private static volatile Meta current = EMPTY;
@@ -39,9 +61,39 @@ final class Meta {
             mergeFirst(m.tracks, src.optJSONObject("tracks"));
             mergeFirst(m.albums, src.optJSONObject("albums"));
             mergeFirst(m.artists, src.optJSONObject("artists"));
+            mergeFirst(m.rawInsertions, src.optJSONObject("artistsInsertions"));
+        }
+        // длительность из записей хранилищ (setDuration в inject.js): у своих треков её больше негде взять
+        for (int i = 0; sources != null && i < sources.length(); i++) {
+            JSONObject src = sources.optJSONObject(i);
+            JSONArray st = src == null ? null : src.optJSONArray("tracksStorages");
+            for (int k = 0; st != null && k < st.length(); k++) {
+                JSONObject storage = st.optJSONObject(k);
+                if (storage == null) continue;
+                JSONObject tracks = storage.optJSONObject("tracks");
+                for (Iterator<String> it = tracks == null ? null : tracks.keys(); it != null && it.hasNext(); ) {
+                    String id = it.next();
+                    JSONObject v = tracks.optJSONObject(id);
+                    if (v != null && v.has("durationMs")) m.setDuration(id, v.optLong("durationMs"));
+                }
+                JSONArray ids = storage.optJSONArray("trackIds");
+                for (int j = 0; ids != null && j < ids.length(); j++) {
+                    JSONObject v = ids.optJSONObject(j);
+                    if (v != null && v.has("durationMs")) m.setDuration(String.valueOf(v.opt("id")), v.optLong("durationMs"));
+                }
+            }
         }
         m.postProcess();
         return m;
+    }
+
+    private void setDuration(String id, long ms) {
+        try {
+            JSONObject t = tracks.get(id);
+            if (t == null) tracks.put(id, t = new JSONObject());
+            if (!t.has("durationMs")) t.put("durationMs", ms);
+        } catch (Exception ignored) {
+        }
     }
 
     private static void mergeFirst(Map<String, JSONObject> target, JSONObject src) {
@@ -95,7 +147,55 @@ final class Meta {
                 }
             });
         }
+        buildInsertions();
     }
+
+    /** Явные вставки из artistsInsertions и все треки/альбомы базы с исполнителями (как postProcessMeta) */
+    private void buildInsertions() {
+        for (Map.Entry<String, JSONObject> e : rawInsertions.entrySet()) {
+            Insertions ins = insertions.computeIfAbsent(e.getKey(), k -> new Insertions());
+            addAll(ins.tracks, e.getValue().optJSONArray("tracks"));
+            addAll(ins.albums, e.getValue().optJSONArray("albums"));
+        }
+        for (int pass = 0; pass < 2; pass++) {
+            Map<String, JSONObject> map = pass == 0 ? tracks : albums;
+            for (Map.Entry<String, JSONObject> e : map.entrySet()) {
+                JSONObject rec = e.getValue();
+                JSONObject fc = rec.optJSONObject("__fckCensor");
+                JSONArray as = rec.optJSONArray("artists");
+                if ((as == null || as.length() == 0) && pass == 1) as = trackArtistsOf.get(e.getKey());
+                if (as == null || as.length() == 0) continue;
+                if (fc != null && fc.has("insertionIndex") && fc.isNull("insertionIndex")) continue;
+                Integer index = fc != null && fc.opt("insertionIndex") instanceof Number ? fc.optInt("insertionIndex") : null;
+                for (int i = 0; i < as.length(); i++) {
+                    JSONObject a = as.optJSONObject(i);
+                    if (a == null || !a.has("id")) continue;
+                    Insertions ins = insertions.computeIfAbsent(String.valueOf(a.opt("id")), k -> new Insertions());
+                    (pass == 0 ? ins.tracks : ins.albums).add(new Insertion(e.getKey(), index));
+                }
+            }
+        }
+        // повторы одного релиза у исполнителя — убираем (insertionsFor в inject.js)
+        for (Insertions ins : insertions.values()) {
+            dedupe(ins.tracks);
+            dedupe(ins.albums);
+        }
+    }
+
+    private static void addAll(java.util.List<Insertion> out, JSONArray list) {
+        for (int i = 0; list != null && i < list.length(); i++) {
+            JSONObject x = list.optJSONObject(i);
+            if (x == null || !x.has("releaseId")) continue;
+            out.add(new Insertion(String.valueOf(x.opt("releaseId")), x.opt("index") instanceof Number ? x.optInt("index") : null));
+        }
+    }
+
+    private static void dedupe(java.util.List<Insertion> list) {
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        list.removeIf(x -> !seen.add(x.releaseId));
+    }
+
+    private final Map<String, JSONObject> rawInsertions = new HashMap<>();
 
     /** Исполнители удалённого альбома, выведенные по его трекам (album.__fckCensor.trackArtists в inject.js) */
     final Map<String, JSONArray> trackArtistsOf = new HashMap<>();

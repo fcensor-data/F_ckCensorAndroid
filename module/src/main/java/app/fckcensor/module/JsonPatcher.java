@@ -28,12 +28,14 @@ final class JsonPatcher {
                 || body.contains("\"trackCount\"") || body.contains("\"volumes\"") || body.contains("not-found"));
     }
 
-    /** Подменённый JSON или null, если менять нечего. */
-    static String patch(String body) throws Exception {
+    /** Подменённый JSON или null, если менять нечего. url — адрес запроса (может быть null). */
+    static String patch(String body, String url) throws Exception {
         Meta m = Meta.get();
         Object root = new JSONTokener(body).nextValue();
         if (!(root instanceof JSONObject) && !(root instanceof JSONArray)) return null;
         int[] changed = {0};
+        // вставки в профиль исполнителя — по адресу; потом общий обход, он подменит и вставленное
+        if (ArtistPatcher.route(url, root, m)) changed[0]++;
         walk(root, 0, m, changed);
         return changed[0] > 0 ? root.toString() : null;
     }
@@ -221,15 +223,23 @@ final class JsonPatcher {
         return a.length() == 0 ? null : a;
     }
 
+    /** Альбом, полученный для вставки: подмена из базы (и оживление удалённого) */
+    static void applyAlbumObject(JSONObject a, Meta m) throws Exception {
+        applyAlbum(a, m);
+    }
+
     private static boolean applyAlbum(JSONObject a, Meta m) throws Exception {
         String id = idOf(a);
         JSONObject s = albumSpoof(id, m);
         boolean changed = false;
-        if (s != null && a.has("error")) {
+        boolean revived = s != null && a.has("error");
+        if (revived) {
             reviveAlbum(a, id, m);
             changed = true;
         }
         if (s != null) changed |= assign(a, s);
+        // трек-лист из базы — в ответе альбома (with-tracks: в нём volumes или pager)
+        if ((a.has("volumes") || (revived && a.has("pager"))) && applyAlbumVolumes(a, id, m, revived)) changed = true;
         // сингл: название, обложка и исполнители — из подмены его единственного трека
         JSONArray vols = a.optJSONArray("volumes");
         if (vols != null && vols.length() == 1 && vols.optJSONArray(0) != null && vols.optJSONArray(0).length() == 1) {
@@ -249,6 +259,121 @@ final class JsonPatcher {
             if (x != null) changed |= applyArtist(x, m);
         }
         return changed;
+    }
+
+    /**
+     * Трек-лист альбома из базы (applyAlbumVolumes в inject.js). В ответе with-tracks треки — целые
+     * объекты: недостающие настоящие берём из API, свои треки базы собираем сами (customTrackDto).
+     * В «бедном» ответе — только { id }.
+     */
+    private static boolean applyAlbumVolumes(JSONObject data, String albumId, Meta m, boolean forceRich) throws Exception {
+        JSONObject raw = m.albums.get(albumId);
+        JSONArray vols = raw == null ? null : raw.optJSONArray("volumes");
+        if (vols == null) return false;
+        java.util.List<java.util.List<String>> ids = new java.util.ArrayList<>();
+        java.util.List<String> all = new java.util.ArrayList<>();
+        for (int v = 0; v < vols.length(); v++) {
+            java.util.List<String> vol = new java.util.ArrayList<>();
+            JSONArray src = vols.optJSONArray(v);
+            for (int i = 0; src != null && i < src.length(); i++) vol.add(idOf(src.opt(i)));
+            ids.add(vol);
+            all.addAll(vol);
+        }
+        JSONArray have = data.optJSONArray("volumes");
+        boolean rich = forceRich;
+        java.util.Map<String, JSONObject> byId = new java.util.HashMap<>();
+        for (int v = 0; have != null && v < have.length(); v++) {
+            JSONArray vol = have.optJSONArray(v);
+            for (int i = 0; vol != null && i < vol.length(); i++) {
+                JSONObject t = vol.optJSONObject(i);
+                if (t == null) continue;
+                if (t.has("title")) rich = true;
+                byId.put(idOf(t), t);
+            }
+        }
+        JSONArray out = new JSONArray();
+        if (rich) {
+            java.util.List<String> missing = new java.util.ArrayList<>();
+            for (String id : all) {
+                if (byId.containsKey(id)) continue;
+                JSONObject custom = customTrackDto(id, m);
+                if (custom != null) byId.put(id, custom);
+                else missing.add(id);
+            }
+            if (!missing.isEmpty()) byId.putAll(TrackApi.fetch(missing));
+            for (String id : all) if (!byId.containsKey(id)) {
+                Log.i("альбом " + albumId + ": нет данных трека " + id + " — трек-лист оставляю как был");
+                return false;
+            }
+            for (java.util.List<String> vol : ids) {
+                JSONArray o = new JSONArray();
+                for (String id : vol) o.put(byId.get(id));
+                out.put(o);
+            }
+        } else {
+            for (java.util.List<String> vol : ids) {
+                JSONArray o = new JSONArray();
+                for (String id : vol) o.put(new JSONObject().put("id", id.matches("[0-9]+") ? (Object) Long.parseLong(id) : id));
+                out.put(o);
+            }
+        }
+        data.put("volumes", out);
+        data.put("trackCount", all.size());
+        JSONObject pager = data.optJSONObject("pager");
+        if (pager != null) {
+            pager.put("page", 0);
+            pager.put("perPage", Math.max(pager.optInt("perPage", 0), all.size()));
+            pager.put("total", all.size());
+        }
+        return true;
+    }
+
+    // ---- свои треки базы (созданы в админке, в Яндекс Музыке их нет) ----
+    // id 600000001000000…600000001999999 — как BASE_CUSTOM_BASE в inject.js
+    static final long CUSTOM_BASE = 600000000000000L, CUSTOM_LIMIT = 1000000L;
+
+    static boolean isCustomId(String id) {
+        try {
+            long n = Long.parseLong(id);
+            return n >= CUSTOM_BASE && n < CUSTOM_BASE + 2 * CUSTOM_LIMIT;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    /** Объект своего трека в том виде, в каком его отдаёт API (customTrackDto в inject.js) */
+    static JSONObject customTrackDto(String id, Meta m) throws Exception {
+        if (!isCustomId(id) || ReplacementList.urlFor(id) == null) return null;
+        JSONObject t = m.tracks.get(id);
+        if (t == null) t = new JSONObject();
+        String albumId = m.trackAlbums.get(id);
+        JSONObject al = albumId == null ? null : m.albums.get(albumId);
+        if (al == null) al = new JSONObject();
+        JSONArray ta = albumId == null ? null : m.trackArtistsOf.get(albumId);
+        String cover = al.optString("coverUri", "");
+        JSONArray albumArtists = al.optJSONArray("artists") != null ? al.optJSONArray("artists") : ta != null ? ta : new JSONArray();
+        JSONArray artists = t.optJSONArray("artists") != null ? t.optJSONArray("artists") : albumArtists;
+        int[] pos = albumId == null ? null : trackPositionIn(albumId, id, m);
+        JSONObject album = new JSONObject()
+                .put("id", albumId == null ? 0 : Long.parseLong(albumId))
+                .put("title", al.optString("title", ""))
+                .put("type", "album").put("metaType", "music")
+                .put("coverUri", cover).put("ogImage", cover)
+                .put("artists", copy(albumArtists)).put("labels", new JSONArray())
+                .put("available", true).put("availableForPremiumUsers", true)
+                .put("trackPosition", new JSONObject().put("volume", pos == null ? 1 : pos[0]).put("index", pos == null ? 1 : pos[1]));
+        return new JSONObject()
+                .put("id", id).put("realId", id)
+                .put("title", t.optString("title", "Без названия"))
+                .put("available", true).put("availableForPremiumUsers", true)
+                .put("availableFullWithoutPermission", true).put("availableForOptions", new JSONArray())
+                .put("disclaimers", new JSONArray()).put("storageDir", "")
+                .put("durationMs", t.optLong("durationMs", 0)).put("fileSize", 0)
+                .put("artists", copy(artists)).put("albums", new JSONArray().put(album))
+                .put("coverUri", cover).put("ogImage", cover)
+                .put("lyricsAvailable", false)
+                .put("type", "music").put("rememberPosition", false)
+                .put("trackSharingFlag", "COVER_ONLY").put("trackSource", "OWN");
     }
 
     /** Удалённый альбом из базы: из заглушки { id, error } — обычный альбом (reviveAlbum в inject.js) */

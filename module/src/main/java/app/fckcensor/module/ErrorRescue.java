@@ -22,6 +22,8 @@ import de.robv.android.xposed.XposedHelpers;
  */
 final class ErrorRescue {
     private static final ThreadLocal<String> pending = new ThreadLocal<>();
+    /** Адрес последнего ответа API в этом потоке — по нему JsonHook знает, что за ответ разбирается */
+    static final ThreadLocal<String> lastUrl = new ThreadLocal<>();
 
     private ErrorRescue() {}
 
@@ -43,6 +45,24 @@ final class ErrorRescue {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam p) {
                     int status = (Integer) p.args[code];
+                    for (Object a : p.args) {
+                        String s = a == null || a instanceof String || a instanceof Number ? "" : String.valueOf(a);
+                        if (s.startsWith("Request{") && s.contains("url=")) {
+                            String u = s.substring(s.indexOf("url=") + 4);
+                            int end = u.indexOf(',');
+                            lastUrl.set(end > 0 ? u.substring(0, end) : u);
+                            break;
+                        }
+                    }
+                    if (Hook.DEBUG) {
+                        for (Object a : p.args) {
+                            String s = a == null || a instanceof String || a instanceof Number ? "" : String.valueOf(a);
+                            if (s.contains("url=") && s.contains("yandex.net")) {
+                                Log.i("[debug] " + status + " " + s.replaceAll(".*url=", "").replaceAll("[,}].*", ""));
+                                break;
+                            }
+                        }
+                    }
                     if (status >= 200 && status < 300) return;
                     // запрос — тот параметр, что печатает свой адрес: Request{method=GET, url=…}
                     String url = null;
@@ -54,12 +74,11 @@ final class ErrorRescue {
                             break;
                         }
                     }
-                    if (url == null || !url.contains("file-info")) return;
-                    String trackId = Hook.trackIdOf(url);
-                    if (ReplacementList.urlFor(trackId) == null) return;
+                    if (url == null) return;
+                    String body = rescueBody(url, status);
+                    if (body == null) return;
                     p.args[code] = 200;
-                    pending.set(trackId);
-                    Log.i("трек " + trackId + ": сервер не отдал звук (" + status + ") — отвечаю сам");
+                    pending.set(body);
                 }
             });
             hooked++;
@@ -67,11 +86,37 @@ final class ErrorRescue {
         Log.i("ошибки get-file-info: перехват стоит (" + hooked + ")");
     }
 
-    /** Готовый ответ get-file-info для трека, отмеченного в этом потоке, или null. */
+    /** Тело вместо ошибки для ответа, отмеченного в этом потоке, или null. */
     static String body() {
-        String trackId = pending.get();
-        if (trackId == null) return null;
-        pending.remove();
+        String b = pending.get();
+        if (b != null) pending.remove();
+        return b;
+    }
+
+    /** Что ответить вместо ошибки сервера, или null — оставить ошибку */
+    private static String rescueBody(String url, int status) {
+        if (url.contains("file-info")) {
+            String trackId = Hook.trackIdOf(url);
+            if (ReplacementList.urlFor(trackId) == null) return null;
+            Log.i("трек " + trackId + ": сервер не отдал звук (" + status + ") — отвечаю сам");
+            return fileInfo(trackId);
+        }
+        return emptyFor(url);
+    }
+
+    /** Пустой ответ для профиля исполнителя со вставками из базы (вставки добавит JsonPatcher), или null */
+    static String emptyFor(String url) {
+        // адрес бывает строкой запроса OkHttp: Request{method=GET, url=…, headers=[…]}
+        String path = ArtistPatcher.pathOf(url == null ? null : url.replaceAll(".*url=", "").replaceAll("[,}].*", ""));
+        if (path != null && path.matches("artists/[0-9]+/(tracks|blocks/artist-albums)")) {
+            Meta.Insertions ins = Meta.get().insertionsOf(path.split("/")[1]);
+            if (path.endsWith("tracks") && !ins.tracks.isEmpty()) return "{\"pager\":{\"page\":0,\"perPage\":0,\"total\":0},\"tracks\":[]}";
+            if (path.endsWith("artist-albums") && !ins.albums.isEmpty()) return "{\"items\":[]}";
+        }
+        return null;
+    }
+
+    private static String fileInfo(String trackId) {
         String url = ReplacementList.urlFor(trackId);
         if (url == null) return null;
         try {
