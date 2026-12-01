@@ -45,13 +45,30 @@ final class ErrorRescue {
                 @Override
                 protected void beforeHookedMethod(MethodHookParam p) {
                     int status = (Integer) p.args[code];
+                    Object request = null;
+                    String reqUrl = null;
                     for (Object a : p.args) {
                         String s = a == null || a instanceof String || a instanceof Number ? "" : String.valueOf(a);
                         if (s.startsWith("Request{") && s.contains("url=")) {
                             String u = s.substring(s.indexOf("url=") + 4);
                             int end = u.indexOf(',');
-                            lastUrl.set(end > 0 ? u.substring(0, end) : u);
+                            reqUrl = end > 0 ? u.substring(0, end) : u;
+                            lastUrl.set(reqUrl);
+                            request = a;
                             break;
+                        }
+                    }
+                    // лайки своих треков — запоминаем всегда, а ошибку сервера заменяем успехом
+                    if (reqUrl != null && reqUrl.contains("/likes/tracks/")) {
+                        try {
+                            String body = Likes.onRequest(reqUrl, request, status);
+                            if (body != null) {
+                                p.args[code] = 200;
+                                pending.set(body);
+                                return;
+                            }
+                        } catch (Throwable t) {
+                            Log.e("лайки", t);
                         }
                     }
                     if (Hook.DEBUG) {
@@ -108,10 +125,11 @@ final class ErrorRescue {
     static String emptyFor(String url) {
         // адрес бывает строкой запроса OkHttp: Request{method=GET, url=…, headers=[…]}
         String path = ArtistPatcher.pathOf(url == null ? null : url.replaceAll(".*url=", "").replaceAll("[,}].*", ""));
-        if (path != null && path.matches("artists/[0-9]+/(tracks|blocks/artist-albums)")) {
+        if (path != null && path.matches("artists/[0-9]+/(tracks|blocks/artist-albums|direct-albums|safe-direct-albums)")) {
             Meta.Insertions ins = Meta.get().insertionsOf(path.split("/")[1]);
             if (path.endsWith("tracks") && !ins.tracks.isEmpty()) return "{\"pager\":{\"page\":0,\"perPage\":0,\"total\":0},\"tracks\":[]}";
             if (path.endsWith("artist-albums") && !ins.albums.isEmpty()) return "{\"items\":[]}";
+            if (path.endsWith("direct-albums") && !ins.albums.isEmpty()) return "{\"albums\":[],\"pager\":{\"page\":0,\"perPage\":20,\"total\":0}}";
         }
         return null;
     }

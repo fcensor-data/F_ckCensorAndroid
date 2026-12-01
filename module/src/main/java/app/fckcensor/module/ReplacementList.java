@@ -97,6 +97,7 @@ final class ReplacementList {
         Meta meta = Meta.parse(json);
         urls = Collections.unmodifiableMap(next);
         Meta.set(meta);
+        Search.rebuild(); // индекс поиска по базе — в фоне
         loadedAt = System.currentTimeMillis();
         Log.i("список замен (" + from + "): " + next.size() + " треков, подмен названий и обложек: "
                 + meta.tracks.size() + " треков, " + meta.albums.size() + " альбомов");

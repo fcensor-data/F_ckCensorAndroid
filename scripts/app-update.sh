@@ -10,8 +10,18 @@ JAVA_HOME="$A/jdk21" ./gradlew :app:assembleDebug -q
 "$ADB" install -r "$(cygpath -m "$PWD")/app/build/outputs/apk/debug/app-debug.apk" | tail -1
 "$ADB" shell am force-stop app.fckcensor.android
 "$ADB" shell am start -n app.fckcensor.android/.MainActivity >/dev/null
-sleep 2
-"$ADB" shell input tap 540 816   # «Обновить подмену»
+# ждём кнопку «Обновить подмену» / «Пропатчить заново» и нажимаем её
+tap_text() {
+    for i in $(seq 1 20); do
+        "$ADB" shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+        B=$("$ADB" shell cat /sdcard/ui.xml | grep -o "text=\"$1\"[^>]*bounds=\"[^\"]*\"" | grep -o '\[[0-9]*,[0-9]*\]' | head -1 | tr -d '[]')
+        if [ -n "$B" ]; then "$ADB" shell input tap $((${B%,*} + 40)) $((${B#*,} + 40)); return 0; fi
+        sleep 1
+    done
+    return 1
+}
+sleep 3
+tap_text "Обновить подмену" || tap_text "Пропатчить заново" || { echo "кнопки нет"; exit 1; }
 for i in $(seq 1 60); do
     sleep 2
     "$ADB" shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1

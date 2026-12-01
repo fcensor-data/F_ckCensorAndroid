@@ -36,6 +36,12 @@ final class JsonPatcher {
         int[] changed = {0};
         // вставки в профиль исполнителя — по адресу; потом общий обход, он подменит и вставленное
         if (ArtistPatcher.route(url, root, m)) changed[0]++;
+        String path = ArtistPatcher.pathOf(url);
+        if (path != null && path.equals("collection/sync") && root instanceof JSONObject) {
+            JSONObject r = ((JSONObject) root).optJSONObject("result");
+            if (Likes.mergeSync(r != null ? r : (JSONObject) root)) changed[0]++;
+        }
+        if (path != null && path.startsWith("search") && Search.merge(url, root, m)) changed[0]++;
         walk(root, 0, m, changed);
         return changed[0] > 0 ? root.toString() : null;
     }
@@ -216,11 +222,20 @@ final class JsonPatcher {
             a.put("type", n > 1 ? "album" : "single");
         }
         a.remove("volumes");
+        // год из даты выхода и наоборот — клиент показывает год
+        String rd = a.optString("releaseDate", "");
+        if (!a.has("year") && rd.length() >= 4 && rd.substring(0, 4).matches("[0-9]{4}")) a.put("year", Integer.parseInt(rd.substring(0, 4)));
+        else if (rd.isEmpty() && a.has("year")) a.put("releaseDate", a.optInt("year") + "-01-01T12:00:00.000Z");
         if (a.has("coverUri")) {
             if (!a.has("ogImage")) a.put("ogImage", a.get("coverUri"));
             if (!a.has("cover")) a.put("cover", new JSONObject().put("uri", a.get("coverUri")));
         }
         return a.length() == 0 ? null : a;
+    }
+
+    /** Трек, полученный из API: подмена из базы (доступность, название, обложка) */
+    static void applyTrackObject(JSONObject t, Meta m) throws Exception {
+        applyTrack(t, m);
     }
 
     /** Альбом, полученный для вставки: подмена из базы (и оживление удалённого) */

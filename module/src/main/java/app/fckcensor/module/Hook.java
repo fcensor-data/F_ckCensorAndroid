@@ -69,6 +69,7 @@ public final class Hook implements IXposedHookLoadPackage {
                 ReplacementList.start(ctx.getCacheDir(), () -> CacheCleaner.clean(ctx));
                 CacheCleaner.clean(ctx);
                 Metrics.start(ctx);
+                Likes.start(ctx);
             }
         });
 

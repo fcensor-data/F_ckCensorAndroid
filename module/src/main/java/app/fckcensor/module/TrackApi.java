@@ -44,6 +44,11 @@ final class TrackApi {
         return fetch("albums", "album-ids", ids);
     }
 
+    /** id → объект исполнителя (копия) */
+    static Map<String, JSONObject> artists(List<String> ids) {
+        return fetch("artists", "artist-ids", ids);
+    }
+
     private static Map<String, JSONObject> fetch(String path, String param, List<String> ids) {
         Map<String, JSONObject> out = new HashMap<>();
         List<String> need = new ArrayList<>();

@@ -316,33 +316,68 @@ final class ArtistPatcher {
 
     // ---- все альбомы исполнителя: artists/{id}/direct-albums → { albums, pager } ----
 
+    /** artistId → { страница, дата последнего альбома на ней } — граница для следующей страницы */
+    private static final Map<String, long[]> albumPages = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Все альбомы исполнителя приходят страницами по дате (?page=N&sort-by=year). Альбом с номером
+     * места — на первую страницу; альбом «по дате» — на ту страницу, в чей промежуток дат он входит:
+     * от конца прошлой страницы до конца этой (insertArtistAlbums в inject.js).
+     */
     private static boolean insertAlbums(String artistId, JSONObject body, String url, Meta m) throws Exception {
         JSONArray arr = body.optJSONArray("albums");
         if (arr == null) return false;
         JSONObject pager = body.optJSONObject("pager");
         int page = pager == null ? 0 : pager.optInt("page", 0);
-        // для простоты — всё на первой странице: свои альбомы на остальных не ищутся
-        if (page > 0) return false;
-        List<Object> items = toList(arr);
-        List<Meta.Insertion> ins = new ArrayList<>();
-        for (Meta.Insertion x : m.insertionsOf(artistId).albums) if (!containsId(arr, x.releaseId)) ins.add(x);
-        if (ins.isEmpty()) return false;
-        List<String> ids = new ArrayList<>();
-        for (Meta.Insertion x : ins) ids.add(x.releaseId);
-        Map<String, JSONObject> albums = albumObjects(ids, m);
+        int size = pager == null ? arr.length() : Math.max(pager.optInt("perPage", arr.length()), 1);
+        boolean isLast = pager == null || arr.length() < size || (long) (page + 1) * size >= pager.optInt("total", 0);
         boolean byYear = url == null || url.contains("sort-by=year");
-        int added = 0;
-        for (Meta.Insertion x : ins) {
+        long[] seen = albumPages.get(artistId);
+        Long prev = page == 0 ? Long.MAX_VALUE : seen != null && seen[0] == page - 1 ? (seen[1] == Long.MIN_VALUE ? null : seen[1]) : null;
+        Long last = null;
+        for (int i = 0; i < arr.length(); i++) {
+            Long d = albumDate(arr.optJSONObject(i));
+            if (d != null) last = d;
+        }
+        albumPages.put(artistId, new long[]{page, last == null ? Long.MIN_VALUE : last});
+
+        List<Object> items = toList(arr);
+        List<Meta.Insertion> all = new ArrayList<>();
+        for (Meta.Insertion x : m.insertionsOf(artistId).albums) if (!containsId(arr, x.releaseId)) all.add(x);
+        if (all.isEmpty()) return false;
+        List<String> ids = new ArrayList<>();
+        for (Meta.Insertion x : all) ids.add(x.releaseId);
+        Map<String, JSONObject> albums = albumObjects(ids, m);
+        boolean added = false;
+        for (Meta.Insertion x : all) {
+            if (x.index == null || page != 0) continue;
             JSONObject a = albums.get(x.releaseId);
             if (a == null) continue;
-            if (x.index != null) insertAt(items, a, x.index);
-            else if (byYear) insertByDate(items, a, albumDate(a));
-            else items.add(a);
-            added++;
+            insertAt(items, a, x.index);
+            added = true;
+        }
+        for (Meta.Insertion x : all) {
+            if (x.index != null) continue;
+            JSONObject a = albums.get(x.releaseId);
+            if (a == null) continue;
+            Long d = albumDate(a);
+            if (!byYear) {
+                if (page == 0) {
+                    items.add(a);
+                    added = true;
+                }
+                continue;
+            }
+            boolean fits = prev != null && (d == null ? isLast : d < prev && (last == null || d >= last || isLast));
+            if (fits) {
+                insertByDate(items, a, d);
+                added = true;
+            }
         }
         body.put("albums", new JSONArray(items));
-        if (pager != null && pager.has("total")) pager.put("total", pager.optInt("total") + added);
-        return added > 0;
+        // в общем числе — все вставки, чтобы клиент правильно считал страницы
+        if (pager != null && pager.has("total")) pager.put("total", pager.optInt("total") + all.size());
+        return added;
     }
 
     // ---- списки ----

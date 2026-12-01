@@ -66,11 +66,11 @@ final class JsonHook {
                     }
                     body = empty;
                 }
-                if (Hook.DEBUG && url != null && url.contains("/artists/")) {
+                if (Hook.DEBUG && url != null && (url.contains("/search") || url.contains("like") || url.contains("collection") || url.contains("playlists/3"))) {
                     Log.i("[debug] тело " + url + " :: " + body.substring(0, Math.min(body.length(), 3000)));
                 }
                 String out = null;
-                if (JsonPatcher.interesting(body) || (url != null && url.contains("/artists/"))) {
+                if (JsonPatcher.interesting(body) || (url != null && (url.contains("/artists/") || url.contains("collection/sync") || url.contains("/search")))) {
                     try {
                         out = JsonPatcher.patch(body, url);
                     } catch (Throwable t) {
