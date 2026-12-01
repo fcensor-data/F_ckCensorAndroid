@@ -92,10 +92,14 @@ final class ReplacementList {
     }
 
     private static void apply(String body, String from) throws Exception {
-        Map<String, String> next = parse(new JSONObject(body));
+        JSONObject json = new JSONObject(body);
+        Map<String, String> next = parse(json);
+        Meta meta = Meta.parse(json);
         urls = Collections.unmodifiableMap(next);
+        Meta.set(meta);
         loadedAt = System.currentTimeMillis();
-        Log.i("список замен (" + from + "): " + next.size() + " треков");
+        Log.i("список замен (" + from + "): " + next.size() + " треков, подмен названий и обложек: "
+                + meta.tracks.size() + " треков, " + meta.albums.size() + " альбомов");
     }
 
     static Map<String, String> parse(JSONObject json) {

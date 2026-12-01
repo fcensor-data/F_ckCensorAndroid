@@ -78,6 +78,16 @@ public final class Hook implements IXposedHookLoadPackage {
             Log.e("перехват get-file-info не встал", t);
         }
         try {
+            ErrorRescue.install(cl);
+        } catch (Throwable t) {
+            Log.e("перехват ошибок get-file-info не встал", t);
+        }
+        try {
+            JsonHook.install(cl);
+        } catch (Throwable t) {
+            Log.e("перехват ответов API не встал", t);
+        }
+        try {
             hookCipher();
         } catch (Throwable t) {
             Log.e("перехват шифра не встал", t);
