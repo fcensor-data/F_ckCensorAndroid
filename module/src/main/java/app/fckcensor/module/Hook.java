@@ -51,6 +51,12 @@ public final class Hook implements IXposedHookLoadPackage {
     public void handleLoadPackage(XC_LoadPackage.LoadPackageParam lp) {
         if (!YM.equals(lp.packageName)) return;
         Log.i("загружен в " + lp.processName);
+        // вход в аккаунт — во всех процессах: логинится :passport, читает главный
+        try {
+            Accounts.install(lp.appInfo.dataDir);
+        } catch (Throwable t) {
+            Log.e("перехват аккаунтов не встал", t);
+        }
         // звук и сеть плеера — в главном процессе; в служебных (AppMetrica, passport) делать нечего
         if (!YM.equals(lp.processName)) return;
         ClassLoader cl = lp.classLoader;
