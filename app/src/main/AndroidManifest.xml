@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- список замен: сколько треков в базе -->
+    <uses-permission android:name="android.permission.INTERNET" />
+
     <!-- установка пропатченной ЯМ и удаление оригинальной (у неё другая подпись) -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.REQUEST_DELETE_PACKAGES" />
@@ -14,7 +17,7 @@
         android:label="F_ckCensor"
         android:icon="@mipmap/ic_launcher"
         android:allowBackup="false"
-        android:theme="@android:style/Theme.DeviceDefault.DayNight">
+        android:theme="@style/Fkc">
 
         <activity
             android:name=".MainActivity"

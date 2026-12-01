@@ -14,6 +14,10 @@ android {
         versionName = "0.1.0"
     }
 
+    buildFeatures {
+        buildConfig = true
+    }
+
     buildTypes {
         release {
             // классы LSPatch находят свои ресурсы и друг друга по именам — не сжимаем

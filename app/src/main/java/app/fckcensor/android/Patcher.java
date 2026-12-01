@@ -56,7 +56,7 @@ final class Patcher {
         List<File> out = new ArrayList<>();
         File base = new File(in, "base.apk");
         if (hasEntry(files[0], "assets/lspatch/origin.apk")) {
-            progress.log("ЯМ уже пропатчена — беру оригинал из неё");
+            progress.log("беру оригинал из установленной яндекс музыки");
             extractEntry(files[0], "assets/lspatch/origin.apk", base);
         } else {
             copy(files[0], base);
@@ -112,7 +112,7 @@ final class Patcher {
         if (pi == null || !YandexMusic.PACKAGE.equals(pi.packageName)) {
             throw new IOException("это не Яндекс Музыка" + (pi != null ? " (" + pi.packageName + ")" : ""));
         }
-        progress.log("Яндекс Музыка " + pi.versionName + ", файлов: " + out.size());
+        progress.log("яндекс музыка " + pi.versionName + ", частей: " + out.size());
         return out;
     }
 
@@ -125,7 +125,7 @@ final class Patcher {
             copy(s, module);
         }
 
-        progress.log("Вшиваю F_ckCensor в Яндекс Музыку…");
+        progress.log("вшиваю подмену в яндекс музыку…");
         PatchSpec spec = PatchSpec.builder()
                 .apk(input.get(0))
                 .outputDir(outDir)
@@ -141,12 +141,13 @@ final class Patcher {
 
             @Override
             public void i(String msg) {
-                progress.log(msg);
+                // подробности LSPatch — только в logcat: в журнале на экране они ни к чему
+                android.util.Log.i("FkCensor", "lspatch: " + msg);
             }
 
             @Override
             public void e(String msg) {
-                progress.log("Ошибка: " + msg);
+                progress.log("ошибка: " + msg);
             }
         };
         List<File> patched = new ApkPatcher(logger, spec).patch();
@@ -156,7 +157,7 @@ final class Patcher {
         if (!patched.get(0).renameTo(base)) throw new IOException("не переименовался результат");
         out.add(base);
 
-        if (input.size() > 1) progress.log("Подписываю дополнительные части: " + (input.size() - 1));
+        if (input.size() > 1) progress.log("подписываю части: " + (input.size() - 1));
         ApkSigner.SignerConfig signer = new ApkSigner.SignerConfig.Builder(
                 "fkc", Keys.privateKey(ctx), Collections.singletonList(Keys.certificate(ctx))).build();
         for (File split : input.subList(1, input.size())) {
