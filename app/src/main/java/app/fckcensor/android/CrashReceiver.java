@@ -19,6 +19,7 @@ public final class CrashReceiver extends BroadcastReceiver {
         prefs(ctx).edit()
                 .putString("report", report)
                 .putLong("at", System.currentTimeMillis())
+                .putBoolean("sent", false)
                 .apply();
         MainActivity.onCrashReport();
     }
@@ -33,6 +34,14 @@ public final class CrashReceiver extends BroadcastReceiver {
 
     static long at(Context ctx) {
         return prefs(ctx).getLong("at", 0);
+    }
+
+    static boolean sent(Context ctx) {
+        return prefs(ctx).getBoolean("sent", false);
+    }
+
+    static void markSent(Context ctx) {
+        prefs(ctx).edit().putBoolean("sent", true).apply();
     }
 
     static void clear(Context ctx) {

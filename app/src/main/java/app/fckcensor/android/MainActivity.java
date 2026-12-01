@@ -56,7 +56,8 @@ public final class MainActivity extends Activity {
     private View dot;
     private TextView statusTitle, statusSub, action, pickBtn, log, stat1, stat2, stat3;
     private LinearLayout logCard, crashCard;
-    private TextView crashTitle, crashSub;
+    private TextView crashTitle, crashSub, crashLog, crashSend;
+    private static boolean crashSending;
     private ScrollView logScroll;
 
     @Override
@@ -137,15 +138,30 @@ public final class MainActivity extends Activity {
         crashCard.setBackground(rounded(panelC, 12, warnC));
         crashCard.setPadding(dp(16), dp(12), dp(16), dp(12));
         crashTitle = text("", 14, semibold, textC);
-        crashSub = text("", 11, regular, mutedC);
-        crashSub.setMaxLines(3);
-        crashSub.setEllipsize(TextUtils.TruncateAt.END);
+        crashSub = text("отчёт ниже — отправьте его разработчикам, это поможет починить", 11, regular, mutedC);
         crashCard.addView(crashTitle);
-        crashCard.addView(crashSub, margins(match(), 4, 10));
+        crashCard.addView(crashSub, margins(match(), 2, 10));
+        // сам отчёт — целиком, с прокруткой: человек видит, что отправляет
+        crashLog = text("", 10, regular, mutedC);
+        crashLog.setLineSpacing(0, 1.2f);
+        crashLog.setTextIsSelectable(true);
+        ScrollView crashScroll = new ScrollView(this);
+        crashScroll.setBackground(rounded(bgC, 8, lineC));
+        crashScroll.setPadding(dp(10), dp(8), dp(10), dp(8));
+        crashScroll.addView(crashLog);
+        crashScroll.setNestedScrollingEnabled(true);
+        crashCard.addView(crashScroll, margins(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(200)), 0, 10));
         LinearLayout crashBtns = new LinearLayout(this);
-        TextView copy = button("скопировать отчёт", true);
+        crashSend = button("отправить", true);
+        crashSend.setOnClickListener(v -> sendCrash());
+        crashBtns.addView(crashSend, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView copy = button("скопировать", false);
+        copy.setBackground(button(lightActC));
+        copy.setTextColor(textC);
         copy.setOnClickListener(v -> copyCrash());
-        crashBtns.addView(copy, wrap());
+        LinearLayout.LayoutParams cl = wrap();
+        cl.leftMargin = dp(8);
+        crashBtns.addView(copy, cl);
         TextView hide = button("скрыть", false);
         hide.setBackground(button(lightActC));
         hide.setTextColor(textC);
@@ -224,7 +240,11 @@ public final class MainActivity extends Activity {
         crashCard.setVisibility(crash == null ? View.GONE : View.VISIBLE);
         if (crash != null) {
             crashTitle.setText("яндекс музыка упала · " + android.text.format.DateFormat.format("dd.MM HH:mm", CrashReceiver.at(this)));
-            crashSub.setText(crashSummary(crash));
+            if (!crash.equals(crashLog.getText().toString())) crashLog.setText(crash);
+            boolean sent = CrashReceiver.sent(this);
+            crashSend.setText(crashSending ? "отправляю…" : sent ? "отправлено" : "отправить");
+            crashSend.setEnabled(!crashSending && !sent);
+            crashSend.setAlpha(crashSending || sent ? 0.5f : 1f);
         }
         log.setText(journal);
         logCard.setVisibility(journal.length() == 0 ? View.GONE : View.VISIBLE);
@@ -426,6 +446,35 @@ public final class MainActivity extends Activity {
             }
         }
         return sb.length() > 0 ? sb.toString() : "подробности — в отчёте";
+    }
+
+    private void sendCrash() {
+        String r = CrashReceiver.report(this);
+        if (r == null || crashSending) return;
+        crashSending = true;
+        refresh();
+        android.content.Context app = getApplicationContext();
+        bg.execute(() -> {
+            String err = null;
+            try {
+                CrashSender.send(r, crashSummary(r).split("\n")[0]);
+                CrashReceiver.markSent(app);
+            } catch (Exception e) {
+                android.util.Log.e("FkCensor", "отчёт не отправился", e);
+                err = e.getMessage() != null ? e.getMessage() : e.toString();
+            }
+            String fail = err;
+            ui.post(() -> {
+                crashSending = false;
+                if (fail != null) {
+                    android.widget.Toast.makeText(app, "не отправилось: " + fail + " — попробуйте ещё раз или скопируйте", android.widget.Toast.LENGTH_LONG).show();
+                } else {
+                    android.widget.Toast.makeText(app, "отчёт отправлен, спасибо", android.widget.Toast.LENGTH_SHORT).show();
+                }
+                MainActivity a = current.get();
+                if (a != null) a.refresh();
+            });
+        });
     }
 
     private void copyCrash() {
