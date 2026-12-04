@@ -100,6 +100,11 @@ public final class Hook implements IXposedHookLoadPackage {
             Log.e("перехват ответов API не встал", t);
         }
         try {
+            CacheInsertFix.install(cl);
+        } catch (Throwable t) {
+            Log.e("перехват вставки в кэш звука не встал", t);
+        }
+        try {
             hookCipher();
         } catch (Throwable t) {
             Log.e("перехват шифра не встал", t);
