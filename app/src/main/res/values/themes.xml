@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- без полосы заголовка: экран рисует свою шапку, как программа для ПК -->
-    <style name="Fkc" parent="@android:style/Theme.DeviceDefault.DayNight">
+    <!-- без полосы заголовка: экран рисует свою шапку, как программа для ПК.
+         Android 9: DayNight ещё нет, цвета экран всё равно задаёт сам (см. values-v29) -->
+    <style name="Fkc" parent="@android:style/Theme.DeviceDefault">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
     </style>

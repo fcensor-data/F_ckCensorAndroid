@@ -9,6 +9,7 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.content.res.ColorStateList;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -85,11 +86,7 @@ public final class MainActivity extends Activity {
         getWindow().setStatusBarColor(bgC);
         getWindow().setNavigationBarColor(bgC);
         getWindow().getDecorView().setBackgroundColor(bgC);
-        WindowInsetsController wic = getWindow().getInsetsController();
-        if (wic != null && !dark) {
-            int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
-            wic.setSystemBarsAppearance(light, light);
-        }
+        if (!dark) lightSystemBars();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
@@ -575,5 +572,20 @@ public final class MainActivity extends Activity {
 
     private int dp(int v) {
         return Math.round(v * getResources().getDisplayMetrics().density);
+    }
+
+    /** Тёмные значки в строке состояния и навигации — для светлой темы. getInsetsController есть только с Android 11 */
+    @SuppressWarnings("deprecation")
+    private void lightSystemBars() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            WindowInsetsController wic = getWindow().getInsetsController();
+            if (wic == null) return;
+            int light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+            wic.setSystemBarsAppearance(light, light);
+        } else {
+            View decor = getWindow().getDecorView();
+            decor.setSystemUiVisibility(decor.getSystemUiVisibility()
+                    | View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR | View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR);
+        }
     }
 }
