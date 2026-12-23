@@ -23,7 +23,7 @@ import java.util.Map;
  * хранилища явная запись в tracks важнее trackIds.
  */
 final class ReplacementList {
-    static final String LIST_URL = "https://raw.githubusercontent.com/fcensor-data/FkCensorData/refs/heads/main/list_v2.json";
+    static final String LIST_URL = "https://s3.spb.sprinthost.ru/s3-1030490/list_v2.json";
     /** Версия формата, которую понимаем: источники помечены supportedVersions относительно неё */
     static final String COMPAT_VERSION = "2.0.0";
     static final long SYNC_MS = 10 * 60 * 1000;

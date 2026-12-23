@@ -1,6 +1,9 @@
 package app.fckcensor.android;
 
 import android.app.Activity;
+import android.app.ActivityManager;
+import android.app.ActivityOptions;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Color;
@@ -16,6 +19,7 @@ import android.os.Looper;
 import android.provider.Settings;
 import android.text.TextUtils;
 import android.util.TypedValue;
+import android.view.Display;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
@@ -23,6 +27,7 @@ import android.view.WindowInsetsController;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Toast;
 
 import java.io.File;
 import java.lang.ref.WeakReference;
@@ -57,7 +62,7 @@ public final class MainActivity extends Activity {
     private View dot;
     private TextView statusTitle, statusSub, action, pickBtn, log, stat1, stat2, stat3;
     private LinearLayout logCard, crashCard;
-    private TextView crashTitle, crashSub, crashLog, crashSend;
+    private TextView crashTitle, crashSub, crashLog, crashSend, crashOpen;
     private static boolean crashSending;
     private ScrollView logScroll;
 
@@ -135,9 +140,14 @@ public final class MainActivity extends Activity {
         crashCard.setBackground(rounded(panelC, 12, warnC));
         crashCard.setPadding(dp(16), dp(12), dp(16), dp(12));
         crashTitle = text("", 14, semibold, textC);
-        crashSub = text("отчёт ниже — отправьте его разработчикам, это поможет починить", 11, regular, mutedC);
+        crashSub = text("", 11, regular, mutedC);
         crashCard.addView(crashTitle);
         crashCard.addView(crashSub, margins(match(), 2, 10));
+        crashOpen = button("открыть яндекс музыку на основном экране", false);
+        crashOpen.setBackground(button(lightActC));
+        crashOpen.setTextColor(textC);
+        crashOpen.setOnClickListener(v -> openMusicOnPrimaryDisplay());
+        crashCard.addView(crashOpen, margins(match(), 0, 10));
         // сам отчёт — целиком, с прокруткой: человек видит, что отправляет
         crashLog = text("", 10, regular, mutedC);
         crashLog.setLineSpacing(0, 1.2f);
@@ -236,6 +246,11 @@ public final class MainActivity extends Activity {
         String crash = CrashReceiver.report(this);
         crashCard.setVisibility(crash == null ? View.GONE : View.VISIBLE);
         if (crash != null) {
+            boolean displayFailure = CrashReceiver.isEntryDisplayFailure(crash);
+            crashOpen.setVisibility(displayFailure && ym.kind != YandexMusic.Kind.NONE ? View.VISIBLE : View.GONE);
+            crashSub.setText(displayFailure
+                    ? "android не разрешил открыть экран входа на дополнительном дисплее"
+                    : "отчёт ниже — отправьте его разработчикам, это поможет починить");
             crashTitle.setText("яндекс музыка упала · " + android.text.format.DateFormat.format("dd.MM HH:mm", CrashReceiver.at(this)));
             if (!crash.equals(crashLog.getText().toString())) crashLog.setText(crash);
             boolean sent = CrashReceiver.sent(this);
@@ -445,9 +460,27 @@ public final class MainActivity extends Activity {
         return sb.length() > 0 ? sb.toString() : "подробности — в отчёте";
     }
 
+    private void openMusicOnPrimaryDisplay() {
+        Intent launch = getPackageManager().getLaunchIntentForPackage(YandexMusic.PACKAGE);
+        if (launch != null) {
+            try {
+                ActivityManager manager = getSystemService(ActivityManager.class);
+                if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || (manager != null
+                        && manager.isActivityStartAllowedOnDisplay(this, Display.DEFAULT_DISPLAY, launch))) {
+                    ActivityOptions options = ActivityOptions.makeBasic().setLaunchDisplayId(Display.DEFAULT_DISPLAY);
+                    startActivity(launch, options.toBundle());
+                    return;
+                }
+            } catch (ActivityNotFoundException | SecurityException e) {
+                android.util.Log.w("FkCensor", "не удалось открыть яндекс музыку на основном экране", e);
+            }
+        }
+        Toast.makeText(this, "не удалось открыть яндекс музыку на основном экране", Toast.LENGTH_LONG).show();
+    }
+
     private void sendCrash() {
         String r = CrashReceiver.report(this);
-        if (r == null || crashSending) return;
+        if (r == null || crashSending || CrashReceiver.sent(this)) return;
         crashSending = true;
         refresh();
         android.content.Context app = getApplicationContext();
@@ -455,7 +488,6 @@ public final class MainActivity extends Activity {
             String err = null;
             try {
                 CrashSender.send(r, crashSummary(r).split("\n")[0]);
-                CrashReceiver.markSent(app);
             } catch (Exception e) {
                 android.util.Log.e("FkCensor", "отчёт не отправился", e);
                 err = e.getMessage() != null ? e.getMessage() : e.toString();
@@ -466,6 +498,7 @@ public final class MainActivity extends Activity {
                 if (fail != null) {
                     android.widget.Toast.makeText(app, "не отправилось: " + fail + " — попробуйте ещё раз или скопируйте", android.widget.Toast.LENGTH_LONG).show();
                 } else {
+                    CrashReceiver.markSent(app, r);
                     android.widget.Toast.makeText(app, "отчёт отправлен, спасибо", android.widget.Toast.LENGTH_SHORT).show();
                 }
                 MainActivity a = current.get();

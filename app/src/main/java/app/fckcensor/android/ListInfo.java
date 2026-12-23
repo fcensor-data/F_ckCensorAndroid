@@ -16,7 +16,7 @@ import java.util.Set;
 
 /** Сколько треков в базе замен — для цифр на главной. Тот же list_v2.json, что у модуля. */
 final class ListInfo {
-    private static final String URL_LIST = "https://raw.githubusercontent.com/fcensor-data/FkCensorData/refs/heads/main/list_v2.json";
+    private static final String URL_LIST = "https://s3.spb.sprinthost.ru/s3-1030490/list_v2.json";
     private static final long EVERY_MS = 30 * 60_000L;
 
     static volatile int count;
