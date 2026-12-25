@@ -77,6 +77,11 @@ public final class Hook implements IXposedHookLoadPackage {
                 // до onCreate ЯМ: сохранённый список читается сразу, и кэш звука чистится раньше,
                 // чем ЯМ откроет свои базы. Свежий список из сети — потом, и после него ещё раз
                 Context ctx = (Context) p.thisObject;
+                try {
+                    InterfaceHook.install(ctx, cl);
+                } catch (Throwable t) {
+                    Log.e("переключатель интерфейса недоступен", t);
+                }
                 ReplacementList.start(ctx.getCacheDir(), () -> CacheCleaner.clean(ctx));
                 CacheCleaner.clean(ctx);
                 Metrics.start(ctx);
