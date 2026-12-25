@@ -81,6 +81,13 @@ public final class Hook implements IXposedHookLoadPackage {
                 CacheCleaner.clean(ctx);
                 Metrics.start(ctx);
                 Likes.start(ctx);
+                try {
+                    if (ctx.getPackageManager().getPackageInfo(YM, 0).versionCode == 24026631) {
+                        RestoredLikes.install(cl);
+                    }
+                } catch (Throwable t) {
+                    Log.e("лайки: не удалось подключить обработчики 2026.12.3", t);
+                }
             }
         });
 
