@@ -13,7 +13,7 @@ public final class CrashReceiver extends BroadcastReceiver {
     private static final int LIMIT = 32 * 1024;
     private static final Pattern SECONDARY_DISPLAY = Pattern.compile("\\blaunchDisplayId=[1-9]\\d*\\b");
     private static final Pattern ENTRY_ACTIVITY = Pattern.compile(
-            "\\bcmp=ru\\.yandex\\.music/(?:ru\\.yandex\\.music)?\\.entry\\.EntryScreenActivity(?=\\s|})");
+            "\\bcmp=ru\\.yandex\\.music/(?:ru\\.yandex\\.music)?\\.entry\\.EntryScreenActivity(?=\\s|\\})");
 
     @Override
     public void onReceive(Context ctx, Intent intent) {
