@@ -1,6 +1,7 @@
 package app.fckcensor.module;
 
 import android.content.Context;
+import android.content.SharedPreferences;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
@@ -12,14 +13,18 @@ import java.lang.reflect.Modifier;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.text.SimpleDateFormat;
+import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Date;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
-import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -33,35 +38,65 @@ import java.util.regex.Pattern;
 final class Likes {
     private static final Pattern PATH = Pattern.compile("users/([0-9]+)/likes/tracks/(?:actions/)?(add|add-multiple|remove)$");
     private static final Pattern PATH_ONE = Pattern.compile("users/([0-9]+)/likes/tracks/([0-9:]+)/remove$");
-    private static final Pattern JSON_IDS = Pattern.compile("\"(?:trackIds|track-ids|trackId|track-id)\"\\s*:\\s*\\[?([^\\]}]*)");
 
     private static File file;
-    /** uid → лайки { id, albumId, timestamp }, новые первыми */
-    private static final JSONObject likes = new JSONObject();
-    private static int revision;
+    private static volatile SharedPreferences accounts;
+    private static final Map<String, Integer> revisions = new HashMap<>();
+    /** uid → лайки { id, albumId, timestamp }, новые первыми. */
+    private static JSONObject likes = new JSONObject();
 
     private Likes() {}
 
-    static synchronized void start(Context ctx) {
-        file = new File(ctx.getFilesDir(), "fkc_likes.json");
+    static String account() {
+        if (accounts == null) return "";
         try {
-            if (file.isFile()) {
-                JSONObject o = new JSONObject(new String(Files.readAllBytes(file.toPath()), StandardCharsets.UTF_8));
-                for (Iterator<String> it = o.keys(); it.hasNext(); ) {
-                    String k = it.next();
-                    likes.put(k, o.get(k));
-                }
+            String value = accounts.getString("current_account_uid", "");
+            if (value != null && value.matches("-?[0-9]+:[1-9][0-9]{0,18}")) {
+                return value.substring(value.indexOf(':') + 1);
             }
-        } catch (Exception e) {
-            Log.e("лайки: файл не прочитан", e);
+        } catch (ClassCastException ignored) {
+            // Формат хранилища изменился. Не угадываем профиль по содержимому файла.
         }
+        return "";
+    }
+
+    static synchronized void start(Context ctx) {
+        accounts = ctx.getSharedPreferences("yandex_am_storage", Context.MODE_PRIVATE);
+        revisions.clear();
+        likes = new JSONObject();
+        File path = new File(ctx.getFilesDir(), "fkc_likes.json");
+        try {
+            if (path.isFile()) {
+                likes = new JSONObject(new String(Files.readAllBytes(path.toPath()), StandardCharsets.UTF_8));
+            }
+            file = path;
+        } catch (Exception e) {
+            file = null;
+            Log.e("лайки: файл не прочитан, запись отключена", e);
+        }
+    }
+
+    static synchronized JSONArray snapshot(String uid) {
+        JSONArray result = new JSONArray();
+        if (uid.isEmpty() || !uid.equals(account())) return result;
+        JSONArray list = likes.optJSONArray(uid);
+        Set<String> seen = new HashSet<>();
+        for (int i = 0; list != null && i < list.length(); i++) {
+            JSONObject row = list.optJSONObject(i);
+            if (row == null) continue;
+            String id = row.optString("id");
+            if (JsonPatcher.isCustomId(id) && ReplacementList.urlFor(id) != null && seen.add(id)) {
+                result.put(row);
+            }
+        }
+        return result;
     }
 
     /**
      * Запрос лайка или снятия лайка (вызывается при создании ответа OkHttp). Свои треки — в свой
      * список. Тело вместо ошибки сервера, если в запросе только свои треки, иначе null.
      */
-    static String onRequest(String url, Object request, int status) {
+    static synchronized String onRequest(String url, Object request, int status) {
         String path = ArtistPatcher.pathOf(url);
         if (path == null) return null;
         String uid, op;
@@ -79,76 +114,104 @@ final class Likes {
             return null;
         }
         entries.addAll(idsInRequest(request));
-        int custom = 0;
-        for (String e : entries) {
-            String[] p = e.split(":");
-            if (!JsonPatcher.isCustomId(p[0])) continue;
-            custom++;
-            String albumId = p.length > 1 ? p[1] : Meta.get().trackAlbums.getOrDefault(p[0], "");
-            apply(uid, op, p[0], albumId);
-        }
-        if (custom == 0) return null;
-        Log.i("лайки: " + (op.equals("add") ? "лайк" : "снят лайк") + " своих треков: " + custom + " (сервер ответил " + status + ")");
-        if (status < 400 || custom != entries.size()) return null;
-        synchronized (Likes.class) {
-            revision++;
-            return "{\"invocationInfo\":{\"hostname\":\"fkc\",\"req-id\":\"fkc\",\"exec-duration-millis\":0},\"result\":{\"revision\":" + revision + "}}";
-        }
-    }
-
-    private static synchronized void apply(String uid, String op, String id, String albumId) {
+        if (file == null) return null;
         try {
-            JSONArray old = likes.optJSONArray(uid);
-            JSONArray list = new JSONArray();
-            if (op.equals("add")) {
-                list.put(new JSONObject().put("id", id).put("albumId", albumId == null ? "" : albumId).put("timestamp", now()));
+            JSONArray list = likes.optJSONArray(uid);
+            int custom = 0;
+            for (String entry : entries) {
+                String[] parts = entry.split(":");
+                if (parts.length == 0 || !JsonPatcher.isCustomId(parts[0])) continue;
+                custom++;
+                list = update(list, parts[0], parts.length > 1 ? parts[1] : null, op.equals("add"));
             }
-            for (int i = 0; old != null && i < old.length(); i++) {
-                JSONObject l = old.optJSONObject(i);
-                if (l != null && !id.equals(l.optString("id"))) list.put(l);
-            }
-            likes.put(uid, list);
-            save();
+            if (custom == 0) return null;
+            if (list != likes.optJSONArray(uid)) save(uid, list);
+            if (status < 400 || custom != entries.size()) return null;
+            int revision = revisions.getOrDefault(uid, 0) + 1;
+            revisions.put(uid, revision);
+            return "{\"invocationInfo\":{\"hostname\":\"fkc\",\"req-id\":\"fkc\",\"exec-duration-millis\":0},\"result\":{\"revision\":" + revision + "}}";
         } catch (Exception e) {
-            Log.e("лайки: не сохранились", e);
+            Log.e("лайки: не удалось сохранить изменения", e);
+            return null;
         }
     }
 
-    /** collection/sync: values.likedTracks.values.liked — свои лайки к лайкам Яндекса */
-    static boolean mergeSync(JSONObject body) throws Exception {
+    static synchronized void nativeAction(String uid, String id, String album, boolean add) throws Exception {
+        if (file == null || uid.isEmpty() || !uid.equals(account()) || !JsonPatcher.isCustomId(id)) return;
+        JSONArray old = likes.optJSONArray(uid);
+        JSONArray next = update(old, id, album, add);
+        if (next != old) save(uid, next);
+    }
+
+    // Одна отметка может прийти из центра лайков и затем с сетевым запросом.
+    private static JSONArray update(JSONArray old, String id, String album, boolean add) throws Exception {
+        if (album == null || album.isEmpty()) album = Meta.get().trackAlbums.get(id);
+        if (album == null) album = "";
+        JSONArray list = new JSONArray();
+        boolean found = false;
+        if (add) list.put(new JSONObject().put("id", id).put("albumId", album).put("timestamp", now()));
+        for (int i = 0; old != null && i < old.length(); i++) {
+            JSONObject entry = old.getJSONObject(i);
+            if (id.equals(entry.optString("id"))) {
+                if (add && (album.isEmpty() || album.equals(entry.optString("albumId")))) return old;
+                found = true;
+            } else {
+                list.put(entry);
+            }
+        }
+        return add || found ? list : old;
+    }
+
+    /** Объединяем только лайки активного аккаунта. Порядок серверных записей сохраняется. */
+    static synchronized boolean mergeSync(JSONObject body) throws Exception {
+        String uid = account();
+        if (uid.isEmpty()) return false;
         JSONObject values = body.optJSONObject("values");
-        JSONObject lt = values == null ? null : values.optJSONObject("likedTracks");
-        if (lt == null) return false;
-        JSONObject info = lt.optJSONObject("info");
-        if (info != null) {
-            synchronized (Likes.class) {
-                revision = Math.max(revision, info.optInt("revision", 0));
-            }
-        }
-        JSONObject vals = lt.optJSONObject("values");
-        JSONArray liked = vals == null ? null : vals.optJSONArray("liked");
-        if (liked == null) return false;
-        java.util.Set<String> have = new java.util.HashSet<>();
+        JSONObject block = values == null ? null : values.optJSONObject("likedTracks");
+        if (block == null || !block.isNull("error")) return false;
+        JSONObject info = block.optJSONObject("info");
+        if (info != null) revisions.put(uid, Math.max(revisions.getOrDefault(uid, 0), info.optInt("revision")));
+        JSONObject data = block.optJSONObject("values");
+        JSONArray liked = data == null ? null : data.optJSONArray("liked");
+        JSONArray local = snapshot(uid);
+        if (liked == null || local.length() == 0) return false;
+        Set<String> seen = new HashSet<>();
         for (int i = 0; i < liked.length(); i++) {
-            JSONObject x = liked.optJSONObject(i);
-            if (x != null) have.add(String.valueOf(x.opt("trackId")));
+            JSONObject track = liked.optJSONObject(i);
+            if (track == null || !track.has("trackId")) return false;
+            seen.add(track.optString("trackId"));
         }
-        boolean changed = false;
-        synchronized (Likes.class) {
-            for (Iterator<String> it = likes.keys(); it.hasNext(); ) {
-                JSONArray list = likes.optJSONArray(it.next());
-                for (int i = 0; list != null && i < list.length(); i++) {
-                    JSONObject l = list.optJSONObject(i);
-                    if (l == null || have.contains(l.optString("id"))) continue;
-                    if (ReplacementList.urlFor(l.optString("id")) == null) continue; // трек убрали из базы
-                    JSONObject e = new JSONObject().put("trackId", l.optString("id")).put("timestamp", l.optString("timestamp"));
-                    if (!l.optString("albumId").isEmpty()) e.put("albumId", l.optString("albumId"));
-                    liked.put(e);
-                    changed = true;
-                }
-            }
+        List<JSONObject> extra = new ArrayList<>();
+        for (int i = 0; i < local.length(); i++) {
+            JSONObject like = local.getJSONObject(i);
+            String id = like.getString("id");
+            if (!seen.add(id)) continue;
+            JSONObject entry = new JSONObject().put("trackId", id).put("timestamp", like.getString("timestamp"));
+            if (!like.optString("albumId").isEmpty()) entry.put("albumId", like.getString("albumId"));
+            extra.add(entry);
         }
-        return changed;
+        if (extra.isEmpty()) return false;
+        extra.sort((a, b) -> when(b).compareTo(when(a)));
+        JSONArray combined = new JSONArray();
+        int j = 0;
+        for (int i = 0; i < liked.length(); i++) {
+            JSONObject server = liked.getJSONObject(i);
+            Instant ts = when(server);
+            while (j < extra.size() && !when(extra.get(j)).isBefore(ts)) combined.put(extra.get(j++));
+            combined.put(server);
+        }
+        while (j < extra.size()) combined.put(extra.get(j++));
+        if (!uid.equals(account())) return false;
+        data.put("liked", combined);
+        return true;
+    }
+
+    private static Instant when(JSONObject entry) {
+        try {
+            return Instant.parse(entry.optString("timestamp"));
+        } catch (java.time.format.DateTimeParseException e) {
+            return Instant.MIN;
+        }
     }
 
     private static String now() {
@@ -157,13 +220,19 @@ final class Likes {
         return f.format(new Date());
     }
 
-    private static void save() throws Exception {
-        if (file == null) return;
-        File tmp = new File(file.getPath() + ".tmp");
-        try (FileOutputStream out = new FileOutputStream(tmp)) {
-            out.write(likes.toString().getBytes(StandardCharsets.UTF_8));
+    private static void save(String uid, JSONArray list) throws Exception {
+        JSONObject updated = new JSONObject(likes.toString()).put(uid, list);
+        File tmp = File.createTempFile("fkc_likes", ".tmp", file.getParentFile());
+        try {
+            try (FileOutputStream out = new FileOutputStream(tmp)) {
+                out.write(updated.toString().getBytes(StandardCharsets.UTF_8));
+                out.getFD().sync();
+            }
+            Files.move(tmp.toPath(), file.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+            likes = updated;
+        } finally {
+            tmp.delete();
         }
-        if (!tmp.renameTo(file)) Log.i("лайки: файл не сохранился");
     }
 
     // ---- тело запроса: форма OkHttp (списки имён и значений) или JSON ----
@@ -186,8 +255,21 @@ final class Likes {
             }
         }
         for (byte[] b : bytes) {
-            Matcher m = JSON_IDS.matcher(new String(b, StandardCharsets.UTF_8));
-            while (m.find()) addIds(out, m.group(1));
+            try {
+                JSONObject body = new JSONObject(new String(b, StandardCharsets.UTF_8));
+                JSONArray tracks = body.optJSONArray("tracks");
+                for (int i = 0; tracks != null && i < tracks.length(); i++) {
+                    JSONObject track = tracks.optJSONObject(i);
+                    if (track != null) addIds(out, track.optString("trackId"));
+                }
+                for (String key : new String[]{"trackIds", "track-ids", "trackId", "track-id"}) {
+                    JSONArray ids = body.optJSONArray(key);
+                    if (ids == null) addIds(out, body.optString(key));
+                    else for (int i = 0; i < ids.length(); i++) addIds(out, ids.optString(i));
+                }
+            } catch (org.json.JSONException ignored) {
+                // Поля запроса могут содержать и не-JSON данные.
+            }
         }
         return out;
     }

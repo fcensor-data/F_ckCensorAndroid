@@ -25,7 +25,8 @@ final class JsonPatcher {
     /** Быстрая проверка по тексту: есть ли в ответе что-то, похожее на треки или альбомы */
     static boolean interesting(String body) {
         return body.length() > 2 && (body.contains("\"durationMs\"") || body.contains("\"albums\"")
-                || body.contains("\"trackCount\"") || body.contains("\"volumes\"") || body.contains("not-found"));
+                || body.contains("\"trackCount\"") || body.contains("\"volumes\"") || body.contains("not-found")
+                || body.contains("\"likedTracks\""));
     }
 
     /** Подменённый JSON или null, если менять нечего. url — адрес запроса (может быть null). */
@@ -37,7 +38,8 @@ final class JsonPatcher {
         // вставки в профиль исполнителя — по адресу; потом общий обход, он подменит и вставленное
         if (ArtistPatcher.route(url, root, m)) changed[0]++;
         String path = ArtistPatcher.pathOf(url);
-        if (path != null && path.equals("collection/sync") && root instanceof JSONObject) {
+        if (root instanceof JSONObject && ("collection/sync".equals(path)
+                || (path == null && body.contains("\"likedTracks\"")))) {
             JSONObject r = ((JSONObject) root).optJSONObject("result");
             if (Likes.mergeSync(r != null ? r : (JSONObject) root)) changed[0]++;
         }
