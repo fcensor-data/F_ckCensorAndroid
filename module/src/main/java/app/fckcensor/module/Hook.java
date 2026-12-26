@@ -81,6 +81,7 @@ public final class Hook implements IXposedHookLoadPackage {
                 CacheCleaner.clean(ctx);
                 Metrics.start(ctx);
                 Likes.start(ctx);
+                TrackReportMenu.start((Application) ctx, cl);
             }
         });
 

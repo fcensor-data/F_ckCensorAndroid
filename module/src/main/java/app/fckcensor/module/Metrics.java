@@ -30,7 +30,7 @@ import java.util.UUID;
 final class Metrics {
     private static final String URL_RPC = "https://mrqlfhiqjinueibsxnof.supabase.co/rest/v1/rpc/submit_metrics";
     // публичный ключ: им можно только вызвать submit_metrics (и отправить сообщение о цензуре)
-    private static final String KEY = "sb_publishable_6yhyZv93vTD26vz-F4VQSQ_pN12qEMn";
+    static final String KEY = "sb_publishable_6yhyZv93vTD26vz-F4VQSQ_pN12qEMn";
     private static final long FIRST_MS = 60_000, EVERY_MS = 3 * 60 * 60_000L;
     /** Предзагрузка и само включение трека — два запроса звука; одно прослушивание за полчаса */
     private static final long SAME_PLAY_MS = 30 * 60_000L;

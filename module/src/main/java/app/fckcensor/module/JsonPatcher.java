@@ -174,6 +174,15 @@ final class JsonPatcher {
             changed = true;
         }
 
+        if (unblock) {
+            String title = t.optString("title", "");
+            String marked = markReplacementTitle(title);
+            if (!marked.equals(title)) {
+                t.put("title", marked);
+                changed = true;
+            }
+        }
+
         if ((s.length() > 0 || unblock) && t.optBoolean("available", false)) {
             JSONArray d = t.optJSONArray("disclaimers");
             if (d != null) {
@@ -186,6 +195,10 @@ final class JsonPatcher {
             }
         }
         return changed;
+    }
+
+    private static String markReplacementTitle(String title) {
+        return title.isEmpty() || title.endsWith(" *") ? title : title + " *";
     }
 
     private static boolean containsId(JSONArray list, String id) {
@@ -379,7 +392,7 @@ final class JsonPatcher {
                 .put("trackPosition", new JSONObject().put("volume", pos == null ? 1 : pos[0]).put("index", pos == null ? 1 : pos[1]));
         return new JSONObject()
                 .put("id", id).put("realId", id)
-                .put("title", t.optString("title", "Без названия"))
+                .put("title", markReplacementTitle(t.optString("title", "Без названия")))
                 .put("available", true).put("availableForPremiumUsers", true)
                 .put("availableFullWithoutPermission", true).put("availableForOptions", new JSONArray())
                 .put("disclaimers", new JSONArray()).put("storageDir", "")
