@@ -11,10 +11,23 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
 
 public class CatalogCacheTest {
     @Rule public TemporaryFolder folder = new TemporaryFolder();
+
+    @Test public void acceptsExactlyMaxBytes() throws IOException {
+        byte[] data = new byte[CatalogCache.MAX_BYTES];
+        assertEquals(data.length, CatalogCache.read(new ByteArrayInputStream(data)).length());
+    }
+
+    @Test public void rejectsOneExtraByteEvenWithMultibyteText() {
+        byte[] data = new byte[CatalogCache.MAX_BYTES + 1];
+        data[0] = (byte) 0xD0;
+        data[1] = (byte) 0xAF; // Я занимает два байта в UTF-8.
+        assertThrows(IOException.class, () -> CatalogCache.read(new ByteArrayInputStream(data)));
+    }
 
     @Test public void replacesExistingCatalog() throws IOException {
         Path cache = folder.getRoot().toPath().resolve("list.json");

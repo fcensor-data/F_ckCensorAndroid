@@ -4,7 +4,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -47,7 +46,9 @@ final class ReplacementList {
         File cache = new File(cacheDir, "fkc_list_v2.json");
         try {
             if (cache.isFile()) {
-                apply(new String(Files.readAllBytes(cache.toPath()), StandardCharsets.UTF_8), "кэш");
+                try (InputStream in = Files.newInputStream(cache.toPath())) {
+                    apply(CatalogCache.read(in), "кэш");
+                }
             }
         } catch (Throwable t) {
             Log.e("кэш списка не прочитан", t);
@@ -83,11 +84,7 @@ final class ReplacementList {
         c.setReadTimeout(30000);
         c.setRequestProperty("User-Agent", "F_ckCensor-Android");
         try (InputStream in = c.getInputStream()) {
-            ByteArrayOutputStream buf = new ByteArrayOutputStream();
-            byte[] b = new byte[64 * 1024];
-            int n;
-            while ((n = in.read(b)) > 0) buf.write(b, 0, n);
-            return buf.toString("UTF-8");
+            return CatalogCache.read(in);
         } finally {
             c.disconnect();
         }
