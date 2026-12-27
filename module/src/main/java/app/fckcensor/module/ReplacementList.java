@@ -3,9 +3,8 @@ package app.fckcensor.module;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
-import java.io.ByteArrayOutputStream;
+import java.io.ByteArrayInputStream;
 import java.io.File;
-import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -47,7 +46,9 @@ final class ReplacementList {
         File cache = new File(cacheDir, "fkc_list_v2.json");
         try {
             if (cache.isFile()) {
-                apply(new String(Files.readAllBytes(cache.toPath()), StandardCharsets.UTF_8), "кэш");
+                try (InputStream in = Files.newInputStream(cache.toPath())) {
+                    apply(CatalogCache.read(in), "кэш");
+                }
             }
         } catch (Throwable t) {
             Log.e("кэш списка не прочитан", t);
@@ -57,10 +58,12 @@ final class ReplacementList {
                 try {
                     String body = download(LIST_URL);
                     apply(body, "сеть");
-                    if (onNetworkUpdate != null) onNetworkUpdate.run();
-                    try (FileOutputStream out = new FileOutputStream(cache)) {
-                        out.write(body.getBytes(StandardCharsets.UTF_8));
+                    try {
+                        CatalogCache.save(cache.toPath(), new ByteArrayInputStream(body.getBytes(StandardCharsets.UTF_8)));
+                    } catch (Exception e) {
+                        Log.e("не удалось сохранить список замен", e);
                     }
+                    if (onNetworkUpdate != null) onNetworkUpdate.run();
                 } catch (Throwable t) {
                     Log.e("список замен не загрузился", t);
                 }
@@ -81,11 +84,7 @@ final class ReplacementList {
         c.setReadTimeout(30000);
         c.setRequestProperty("User-Agent", "F_ckCensor-Android");
         try (InputStream in = c.getInputStream()) {
-            ByteArrayOutputStream buf = new ByteArrayOutputStream();
-            byte[] b = new byte[64 * 1024];
-            int n;
-            while ((n = in.read(b)) > 0) buf.write(b, 0, n);
-            return buf.toString("UTF-8");
+            return CatalogCache.read(in);
         } finally {
             c.disconnect();
         }
@@ -93,6 +92,7 @@ final class ReplacementList {
 
     private static void apply(String body, String from) throws Exception {
         JSONObject json = new JSONObject(body);
+        json.getJSONArray("sources"); // Не заменяем рабочую копию ответом без списка источников.
         Map<String, String> next = parse(json);
         Meta meta = Meta.parse(json);
         urls = Collections.unmodifiableMap(next);
